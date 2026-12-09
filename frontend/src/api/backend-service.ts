@@ -104,3 +104,100 @@ export async function loadCompletionCheck(): Promise<any> {
   if (!response.ok) throw new Error('竣工条件检查读取失败')
   return await response.json()
 }
+
+// ── 整改申请 / 受理回执流程 ──────────────────────────────
+
+export interface RectifyApplication {
+  申请编号: string
+  验收编号: string
+  验收ID?: number
+  工序名称: string
+  整改事项: string
+  责任班组: string
+  整改期限: string
+  负责人?: string
+  申请状态: '受理中' | '已受理' | '已拒绝' | string
+  受理结论: '已受理' | '已拒绝' | null
+  回执编号: string | null
+  回执消息: string | null
+  rectify_id: number | null
+  整改登记编号: string | null
+  created_at: string
+  updated_at: string
+  history?: { at: string; event: string; state: string; detail?: string }[]
+  [key: string]: unknown
+}
+
+export interface ApplicationListResult {
+  ok: boolean
+  items: RectifyApplication[]
+  total: number
+}
+
+export interface ApplicationActionResult {
+  ok: boolean
+  message: string
+  application?: RectifyApplication
+  entry?: RectifyApplication
+  detail?: string
+}
+
+async function parseJsonOrThrow<T>(response: Response, fallback: string): Promise<T> {
+  const text = await response.text()
+  let data: any = null
+  try {
+    data = text ? JSON.parse(text) : null
+  } catch {
+    data = null
+  }
+  if (!response.ok) {
+    const detail = data?.detail ?? data?.message ?? `接口返回 ${response.status}`
+    throw new Error(typeof detail === 'string' ? detail : fallback)
+  }
+  return data as T
+}
+
+export async function listRectifyApplications(
+  验收编号?: string,
+): Promise<ApplicationListResult> {
+  const query = new URLSearchParams()
+  if (验收编号) query.set('验收编号', 验收编号)
+  const suffix = query.toString() ? `?${query.toString()}` : ''
+  const response = await request(`/api/rectify-applications${suffix}`)
+  return parseJsonOrThrow<ApplicationListResult>(response, '整改申请读取失败')
+}
+
+export async function createRectifyApplication(
+  values: Record<string, string | number>,
+): Promise<ApplicationActionResult> {
+  const response = await request('/api/rectify-applications', {
+    method: 'POST',
+    body: JSON.stringify(values),
+  })
+  return parseJsonOrThrow<ApplicationActionResult>(response, '整改申请发起失败')
+}
+
+export async function deliverApplicationReceipt(
+  appNo: string,
+  conclusion: '已受理' | '已拒绝',
+  message?: string,
+): Promise<ApplicationActionResult> {
+  const response = await request(
+    `/api/rectify-applications/${encodeURIComponent(appNo)}/receipt`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ 结论: conclusion, 消息: message ?? '' }),
+    },
+  )
+  return parseJsonOrThrow<ApplicationActionResult>(response, '受理回执送达失败')
+}
+
+export async function continueApplication(
+  appNo: string,
+): Promise<ApplicationActionResult> {
+  const response = await request(
+    `/api/rectify-applications/${encodeURIComponent(appNo)}/continue`,
+    { method: 'POST' },
+  )
+  return parseJsonOrThrow<ApplicationActionResult>(response, '凭原申请办理失败')
+}

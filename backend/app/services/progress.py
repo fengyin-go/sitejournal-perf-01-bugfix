@@ -233,7 +233,12 @@ def completion_condition_check() -> dict[str, Any]:
 # ── 质量安全联动 ────────────────────────────────────────────
 
 def safety_quality_status() -> dict[str, Any]:
-    """质量安全联动状态：inspection→rectify, safety→rectify 关系。"""
+    """质量安全联动状态：inspection→rectify, safety→rectify 关系。
+
+    关联优先级：整改记录上的「验收编号 / 关联验收ID」是唯一可靠键；
+    仅对没有编号的历史种子数据回退到事项关键词匹配。同名不同编号
+    （如 JY-21 / JY-22）绝不会因工序名称相同而串单。
+    """
     inspection_list = store.rows("inspection")
     safety_list = store.rows("safety")
     rectify_list = store.rows("rectify")
@@ -252,7 +257,20 @@ def safety_quality_status() -> dict[str, Any]:
         and s.get("隐患描述") and s["隐患描述"] not in ("无", "正常")
     ]
 
-    # 关联整改记录（通过事项关键词匹配）
+    def _rectify_for_inspection(insp: dict) -> list[dict]:
+        """按验收编号/验收ID精确关联整改记录；无编号的旧数据再回退名称匹配。"""
+        no = str(insp.get("登记编号", "") or "").strip()
+        insp_id = insp.get("id")
+        explicit = [
+            r for r in rectify_list
+            if (no and str(r.get("验收编号", "") or "").strip() == no)
+            or (insp_id is not None and r.get("关联验收ID") == insp_id)
+        ]
+        if explicit:
+            return explicit
+        name = str(insp.get("工序名称") or "")
+        return [r for r in rectify_list if name and name in str(r.get("整改事项", ""))]
+
     def _match_rectify(item: dict, source_type: str) -> list[dict]:
         item_name = item.get("工序名称") or item.get("检查部位") or ""
         return [
@@ -262,12 +280,15 @@ def safety_quality_status() -> dict[str, Any]:
 
     inspection_rectify = []
     for insp in failed_inspections:
-        related = _match_rectify(insp, "inspection")
+        related = _rectify_for_inspection(insp)
         inspection_rectify.append({
             "验收ID": insp["id"],
+            "验收编号": insp.get("登记编号", ""),
             "工序名称": insp.get("工序名称", ""),
             "验收结果": insp.get("验收结果", ""),
+            "验收状态": insp.get("status", ""),
             "关联整改": len(related),
+            "关联整改编号": [r.get("登记编号", "") for r in related],
             "整改已确认": sum(1 for r in related if r.get("status") == "已确认"),
         })
 
@@ -282,12 +303,23 @@ def safety_quality_status() -> dict[str, Any]:
             "整改已确认": sum(1 for r in related if r.get("status") == "已确认"),
         })
 
+    # 在途整改申请只读核对：报告恢复本身不受理申请，只回传当前回执状态。
+    try:
+        from app.services.rectify_flow import rectify_flow
+        applications = rectify_flow.safety_readonly_summary()
+    except Exception:  # pragma: no cover - 流程表未初始化时不应拖垮报告
+        applications = []
+
+    pending_applications = [a for a in applications if a.get("受理结论") is None]
+
     return {
         "安全隐患数": len(hazard_checks),
         "未通过验收数": len(failed_inspections),
         "整改记录总数": len(rectify_list),
         "验收整改联动": inspection_rectify,
         "安全检查联动": safety_rectify,
+        "整改申请": applications,
+        "在途申请数": len(pending_applications),
         "未关闭整改": sum(
             1 for r in rectify_list
             if r.get("status") != "已确认" and r.get("status") != "已撤回"

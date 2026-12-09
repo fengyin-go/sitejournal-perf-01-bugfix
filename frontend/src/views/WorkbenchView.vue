@@ -70,6 +70,9 @@
       </tbody>
     </table></div>
 
+    <!-- 整改工作台专属：整改申请与受理回执，按验收编号核对在途办理进展 -->
+    <RectifyApplications v-if="meta.key === 'rectify'" @changed="reload" />
+
     <div v-if="showCreate" class="modal-backdrop" data-testid="create-modal">
       <form class="modal" @submit.prevent="submitCreate">
         <h3>登记{{ meta.entity }}</h3>
@@ -94,7 +97,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 import {
   createEntry,
@@ -103,6 +106,7 @@ import {
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
+import RectifyApplications from '@/components/RectifyApplications.vue'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
@@ -190,5 +194,20 @@ async function reload() {
   }
 }
 
-onMounted(reload)
+// 整改申请面板点击「按验收编号查看整改」时，把工作台过滤条件切到对应验收编号。
+function handleFilterByNumber(event: Event) {
+  const no = (event as CustomEvent<string>).detail
+  if (!no) return
+  filters.value = { ...filters.value, 验收编号: String(no) }
+  void reload()
+}
+
+onMounted(() => {
+  window.addEventListener('rectify:filter-by-number', handleFilterByNumber)
+  void reload()
+})
+
+onUnmounted(() => {
+  window.removeEventListener('rectify:filter-by-number', handleFilterByNumber)
+})
 </script>
